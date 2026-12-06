@@ -1,0 +1,86 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Validate the configured website
+        shell: bash
+        run: |
+          if [[ ! "$SITE_URL" =~ ^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/?$ ]] ||
+             [[ "$SITE_URL" == https://example.invalid* ]]; then
+            echo "::error::Set the SITE_URL repository variable to your deployed HTTPS site root."
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 15 "${SITE_URL%/}/sample.json" -o "$RUNNER_TEMP/sample.json"
+          python3 -c 'import json, sys; assert isinstance(json.load(open(sys.argv[1]))["reply"], str)' "$RUNNER_TEMP/sample.json"
+
+      - name: Prepare XcodeGen
+        shell: bash
+        run: |
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate and compile for iPhone
+        working-directory: ios
+        shell: bash
+        run: |
+          xcodegen generate --spec project.yml
+          xcodebuild -project PocketWeb.xcodeproj -scheme PocketWeb \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/PocketWebBuild" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" build
+
+      - name: Package and verify unsigned IPA
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/PocketWebBuild/Build/Products/Release-iphoneos/PocketWeb.app"
+          test -f "$app/PocketWeb"
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/_CodeSignature"
+          plutil -replace DemoSiteURL -string "${SITE_URL%/}/" "$app/Info.plist"
+          test "$(plutil -extract DemoSiteURL raw "$app/Info.plist")" = "${SITE_URL%/}/"
+          mkdir -p "$RUNNER_TEMP/ipa-stage/Payload" "$GITHUB_WORKSPACE/out"
+          ditto "$app" "$RUNNER_TEMP/ipa-stage/Payload/PocketWeb.app"
+          cd "$RUNNER_TEMP/ipa-stage"
+          ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/out/PocketWeb-unsigned.ipa"
+          cd "$GITHUB_WORKSPACE/out"
+          unzip -tq PocketWeb-unsigned.ipa
+          shasum -a 256 PocketWeb-unsigned.ipa > SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketWeb-unsigned
+          path: |
+            out/PocketWeb-unsigned.ipa
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

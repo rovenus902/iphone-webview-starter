@@ -1,0 +1,11 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+body { margin: 0; }
+main { box-sizing: border-box; max-width: 36rem; margin: auto; padding: 2rem 1.25rem; }
+h1 { margin-top: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+button { font: inherit; min-height: 44px; padding: 0.5rem 0.85rem; cursor: pointer; }
+button[hidden] { display: none; }
+output { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }

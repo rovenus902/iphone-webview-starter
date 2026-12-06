@@ -1,0 +1,6 @@
+.DS_Store
+ios/*.xcodeproj/
+out/
+*.ipa
+*.p12
+*.mobileprovision
